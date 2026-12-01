@@ -684,3 +684,25 @@ func TestWebAuthSettingsFallsBackWhenStoredValueIsInvalid(t *testing.T) {
 		t.Fatalf("fallback auth settings = %#v", got)
 	}
 }
+
+func TestNormalizePlaybackVolumePersistence(t *testing.T) {
+	t.Setenv("MUSIC_DL_CONFIG_DB", filepath.Join(t.TempDir(), "settings.db"))
+	_ = CloseConfigDB()
+	t.Cleanup(func() {
+		_ = CloseConfigDB()
+	})
+
+	defaults := GetWebSettings()
+	if defaults.NormalizePlaybackVolume {
+		t.Fatalf("default NormalizePlaybackVolume = true, want false")
+	}
+
+	defaults.NormalizePlaybackVolume = true
+	if err := SaveWebSettings(defaults); err != nil {
+		t.Fatalf("SaveWebSettings: %v", err)
+	}
+
+	if !GetWebSettings().NormalizePlaybackVolume {
+		t.Fatalf("saved NormalizePlaybackVolume not persisted")
+	}
+}

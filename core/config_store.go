@@ -97,6 +97,7 @@ type WebSettings struct {
 	ThemeMode                string            `json:"themeMode"`
 	AccentColor              string            `json:"accentColor"`
 	LyricHighlightColor      string            `json:"lyricHighlightColor"`
+	NormalizePlaybackVolume  bool              `json:"normalizePlaybackVolume"`
 }
 
 type WebAuthSettings struct {
@@ -245,6 +246,7 @@ func defaultWebSettings() WebSettings {
 		ThemeMode:                DefaultThemeMode,
 		AccentColor:              DefaultAccentColor,
 		LyricHighlightColor:      DefaultLyricHighlightColor,
+		NormalizePlaybackVolume:  false,
 		// 默认不配远程签名服务：soda 包会优先用本机官方客户端的 bdms.node 签名。
 		SodaSignerURL:   "",
 		SodaSignerToken: "",
