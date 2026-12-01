@@ -563,6 +563,7 @@ func Start(port string, shouldOpenBrowser bool, basePath string) {
 
 func StartWithOptions(port string, opts StartOptions) {
 	RoutePrefix = NormalizeBasePath(opts.BasePath)
+	localDownloadAuthBypass.Store(opts.DisableAuth)
 	core.CM.Load()
 	if !opts.DisableAuth {
 		settings, err := core.GetWebAuthSettings()

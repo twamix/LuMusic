@@ -14,4 +14,6 @@ services:
           create_host_path: true
     environment:
       - TZ=Asia/Shanghai
+      # Opt in to admin-only local downloads when exposing this publicly.
+      # - MUSIC_DL_REQUIRE_AUTH_FOR_LOCAL_DOWNLOAD=1
     command: [ "./music-dl", "web", "--port", "8080", "--no-browser" ]
