@@ -58,7 +58,8 @@
         </div>
         {{ end }}
 
-        <div class="source-selector" id="source-selector">
+        <input type="hidden" name="sources_present" value="1">
+        <div class="source-selector" id="source-selector" data-selected-sources-explicit="{{ if .SelectedSourcesExplicit }}true{{ else }}false{{ end }}">
             <div class="source-header">
                 <button type="button" class="source-collapse-btn" onclick="toggleSourceSelector()" aria-expanded="true" aria-controls="source-grid">
                     <span class="source-title">搜索源设置</span>
@@ -76,10 +77,13 @@
                     <input type="checkbox" name="sources" value="{{ $source }}" class="source-checkbox"
                         data-playlist-supported="{{ index $.PlaylistSupported $source }}"
                         data-album-supported="{{ index $.AlbumSupported $source }}"
+                        data-default-song="{{ range $.SongDefaultSources }}{{ if eq . $source }}true{{ end }}{{ end }}"
+                        data-default-playlist="{{ range $.PlaylistDefaultSources }}{{ if eq . $source }}true{{ end }}{{ end }}"
+                        data-default-album="{{ range $.AlbumDefaultSources }}{{ if eq . $source }}true{{ end }}{{ end }}"
                         data-category-supported="{{ index $.CategorySupported $source }}"
                         data-toplist-supported="{{ index $.TopListSupported $source }}"
                         data-user-playlist-supported="{{ index $.UserPlaylistSupported $source }}"
-                        {{ if $.Selected }}
+                        {{ if $.UseSelectedSources }}
                             {{ range $.Selected }}{{ if eq . $source }}checked{{ end }}{{ end }}
                         {{ else }}
                             {{ range $.DefaultSources }}{{ if eq . $source }}checked{{ end }}{{ end }}

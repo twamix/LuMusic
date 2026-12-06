@@ -2119,8 +2119,35 @@ function isAppRoute(pathname) {
   return pathname === API_ROOT || pathname.startsWith(`${API_ROOT}/`);
 }
 
+let activeSearchType = null;
+
+// 搜索源的勾选状态按搜索类型记忆在浏览器里：匿名可用，清空选择也会被记住。
+function saveSelectedSources(type, root = document) {
+  if (!type || !window.SourceSelection) return;
+  try {
+    window.SourceSelection.save(
+      type,
+      root.querySelectorAll(".source-checkbox"),
+      window.localStorage,
+    );
+  } catch (error) {
+    showToast(
+      "搜索源记忆失败",
+      "浏览器本地存储不可用，刷新页面后选择可能不会保留。",
+      "error",
+    );
+  }
+}
+
 function bindSourceSelectorButtons(root = document) {
   const checkboxes = root.querySelectorAll(".source-checkbox");
+  checkboxes.forEach((checkbox) => {
+    if (checkbox.dataset.sourceMemoryBound === "1") return;
+    checkbox.dataset.sourceMemoryBound = "1";
+    checkbox.addEventListener("change", () =>
+      saveSelectedSources(activeSearchType, root),
+    );
+  });
 
   const btnAll = document.getElementById("btn-all");
   if (btnAll) {
@@ -2128,6 +2155,7 @@ function bindSourceSelectorButtons(root = document) {
       checkboxes.forEach((cb) => {
         if (!cb.disabled) cb.checked = true;
       });
+      saveSelectedSources(activeSearchType, root);
     };
   }
 
@@ -2137,6 +2165,7 @@ function bindSourceSelectorButtons(root = document) {
       checkboxes.forEach((cb) => {
         if (!cb.disabled) cb.checked = false;
       });
+      saveSelectedSources(activeSearchType, root);
     };
   }
 }
@@ -3856,6 +3885,17 @@ document.addEventListener("DOMContentLoaded", function () {
 
 function toggleSearchType(type) {
   const checkboxes = document.querySelectorAll(".source-checkbox");
+  const initialSelection = activeSearchType === null;
+  const sourceSelector = document.getElementById("source-selector");
+  const explicitSelection =
+    sourceSelector?.dataset.selectedSourcesExplicit === "true";
+  const currentSelection = Array.from(checkboxes)
+    .filter((checkbox) => checkbox.checked)
+    .map((checkbox) => checkbox.value);
+  if (activeSearchType && activeSearchType !== type) {
+    saveSelectedSources(activeSearchType);
+  }
+
   const searchInput = document.getElementById("search-keyword");
   const placeholders = {
     song: "搜索歌曲、歌手，或直接粘贴分享链接",
@@ -3867,25 +3907,82 @@ function toggleSearchType(type) {
     searchInput.placeholder = placeholders[type];
   }
 
-  checkboxes.forEach((cb) => {
-    let isSupported = true;
-    if (type === "playlist") {
-      isSupported = cb.dataset.playlistSupported === "true";
-    } else if (type === "album") {
-      isSupported = cb.dataset.albumSupported === "true";
+  let restoredSelection = currentSelection;
+  if (window.SourceSelection) {
+    try {
+      restoredSelection = window.SourceSelection.restore(
+        type,
+        checkboxes,
+        window.localStorage,
+        initialSelection,
+        initialSelection && explicitSelection,
+      );
+    } catch (error) {
+      console.warn("Failed to restore search source selection:", error);
     }
+  } else {
+    checkboxes.forEach((cb) => {
+      let isSupported = true;
+      if (type === "playlist") {
+        isSupported = cb.dataset.playlistSupported === "true";
+      } else if (type === "album") {
+        isSupported = cb.dataset.albumSupported === "true";
+      }
 
-    if (type === "playlist" || type === "album") {
-      if (!isSupported) {
-        cb.disabled = true;
-        cb.checked = false;
+      if (type === "playlist" || type === "album") {
+        if (!isSupported) {
+          cb.disabled = true;
+          cb.checked = false;
+        } else {
+          cb.disabled = false;
+        }
       } else {
         cb.disabled = false;
       }
-    } else {
-      cb.disabled = false;
+    });
+  }
+  activeSearchType = type;
+
+  // 直接打开 /search?q=... 时服务端用了默认搜索源，而勾选框刚被还原成
+  // 浏览器里记忆的选择；两者不一致就带显式 sources 重新加载一次，保证
+  // 列表内容和勾选状态描述的是同一次搜索。
+  if (
+    initialSelection &&
+    !explicitSelection &&
+    searchInput &&
+    String(urlPathWithoutTrailingSlash(window.location.pathname)) ===
+      `${urlPathWithoutTrailingSlash(API_ROOT)}/search` &&
+    new URL(window.location.href).searchParams.get("q")
+  ) {
+    let stored = null;
+    try {
+      stored = window.localStorage.getItem(window.SourceSelection.key(type));
+    } catch (_) {
+      stored = null;
     }
-  });
+    if (stored !== null && !sameSourceSelection(currentSelection, restoredSelection)) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("sources");
+      url.searchParams.set("sources_present", "1");
+      for (const source of restoredSelection) {
+        url.searchParams.append("sources", source);
+      }
+      window.location.replace(url.toString());
+    }
+  }
+}
+
+function sameSourceSelection(left, right) {
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+    return false;
+  }
+  const leftSorted = [...left].sort();
+  const rightSorted = [...right].sort();
+  return leftSorted.every((value, index) => value === rightSorted[index]);
+}
+
+function urlPathWithoutTrailingSlash(value) {
+  return String(value || "").replace(/\/+$/, "");
 }
 
 function goToRecommend() {
