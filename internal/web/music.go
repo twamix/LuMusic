@@ -1223,6 +1223,29 @@ func RegisterMusicRoutes(api, configAPI *gin.RouterGroup) {
 		tempSong := &model.Song{ID: id, Source: source, Name: name, Artist: artist, Album: album, Cover: coverURL, Extra: extra}
 
 		if saveLocal {
+			if core.WebDAVConfigured(settings) && settings.WebDAVDirectOnly {
+				// 直传模式：音频只在内存中下载后直接上传 WebDAV，不写本地磁盘。
+				result, err := core.DownloadSongToWebDAVOnly(tempSong, embedMeta, embedMeta, settings.DownloadFilenameTemplate)
+				if err != nil {
+					c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+					return
+				}
+				remoteDir := strings.Trim(strings.TrimSpace(settings.WebDAVDir), "/")
+				payload := gin.H{
+					"status":      "ok",
+					"saved":       false,
+					"webdav":      true,
+					"filename":    result.Filename,
+					"remote_path": "WebDAV:" + remoteDir + "/" + result.Filename,
+					"skipped":     result.Skipped,
+				}
+				if result.Warning != "" {
+					payload["warning"] = result.Warning
+				}
+				c.JSON(http.StatusOK, payload)
+				return
+			}
+
 			// 加载 SQLite 去重集合。
 			allSongsSet, _ := core.LoadDownloadDedupSet()
 			// 旧记录只存了歌名+歌手、没有文件路径，先用本地曲库索引反查一次：

@@ -275,3 +275,73 @@ func TestPruneDownloadDedupKeepsRecordCreatedAfterScan(t *testing.T) {
 		t.Fatal("磁盘上仍存在的并发下载记录不能被旧扫描快照回收")
 	}
 }
+
+// WebDAV 直传成功时没有本地文件，只写展示用的下载历史；这条记录不能被
+// 去重索引当成「本地已下载」，否则切回本地下载模式会被静默跳过。
+func TestRemoteOnlyHistoryDoesNotPopulateLocalDedup(t *testing.T) {
+	newDownloadDedupTestDB(t)
+
+	if err := SaveDownloadRecordWithoutDedup("Direct Song", "Artist", "qq", DownloadStatusSuccess, ""); err != nil {
+		t.Fatalf("SaveDownloadRecordWithoutDedup: %v", err)
+	}
+	records, err := GetDownloadRecords()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("GetDownloadRecords: records=%#v err=%v", records, err)
+	}
+	if !records[0].RemoteOnly {
+		t.Fatal("direct-only history should be marked RemoteOnly")
+	}
+
+	index, err := LoadDownloadDedupSet()
+	if err != nil {
+		t.Fatalf("LoadDownloadDedupSet: %v", err)
+	}
+	song := &model.Song{Name: "Direct Song", Artist: "Artist"}
+	if IsSongDownloaded(song, index) || IsSongStillDownloaded(song, index, t.TempDir()) {
+		t.Fatal("remote-only history must not make the song look locally downloaded")
+	}
+}
+
+// 云端直传不能覆盖用户本地文件的真实路径记录。
+func TestRemoteOnlyHistoryKeepsExistingLocalDedup(t *testing.T) {
+	newDownloadDedupTestDB(t)
+
+	if err := SaveDownloadDedupEntry("Same Song", "Artist", "Artist/Same Song.flac"); err != nil {
+		t.Fatalf("SaveDownloadDedupEntry: %v", err)
+	}
+	if err := SaveDownloadRecordWithoutDedup("Same Song", "Artist", "qq", DownloadStatusSuccess, ""); err != nil {
+		t.Fatalf("SaveDownloadRecordWithoutDedup: %v", err)
+	}
+
+	index, err := LoadDownloadDedupSet()
+	if err != nil {
+		t.Fatalf("LoadDownloadDedupSet: %v", err)
+	}
+	if got := SongFileRelPath(&model.Song{Name: "Same Song", Artist: "Artist"}, index); got != "Artist/Same Song.flac" {
+		t.Fatalf("remote-only history overwrote the local path, got %q", got)
+	}
+}
+
+// 旧版本只写了历史、没有 RelPath，仍应迁移进去重索引，避免重复下载。
+func TestLegacySuccessfulHistoryStillMigratesToDedup(t *testing.T) {
+	newDownloadDedupTestDB(t)
+	if err := initDownloadRecordTable(); err != nil {
+		t.Fatalf("initDownloadRecordTable: %v", err)
+	}
+	if err := configDB.Create(&DownloadRecord{
+		Name:   "Legacy Local Song",
+		Artist: "Artist",
+		Source: "qq",
+		Status: DownloadStatusSuccess,
+	}).Error; err != nil {
+		t.Fatalf("create legacy record: %v", err)
+	}
+
+	index, err := LoadDownloadDedupSet()
+	if err != nil {
+		t.Fatalf("LoadDownloadDedupSet: %v", err)
+	}
+	if !IsSongDownloaded(&model.Song{Name: "Legacy Local Song", Artist: "Artist"}, index) {
+		t.Fatal("legacy local success history should still migrate into the dedup index")
+	}
+}

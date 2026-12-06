@@ -706,3 +706,26 @@ func TestNormalizePlaybackVolumePersistence(t *testing.T) {
 		t.Fatalf("saved NormalizePlaybackVolume not persisted")
 	}
 }
+
+// 直传开关是新增字段：老数据反序列化后必须是 false，与旧行为（本地保存 + 同步
+// 上传）保持一致，不能因为升级就把已有部署的下载目标改成云端。
+func TestWebDAVDirectOnlyDefaultsToFalse(t *testing.T) {
+	t.Setenv("MUSIC_DL_CONFIG_DB", filepath.Join(t.TempDir(), "settings.db"))
+	_ = CloseConfigDB()
+	t.Cleanup(func() {
+		_ = CloseConfigDB()
+	})
+
+	if GetWebSettings().WebDAVDirectOnly {
+		t.Fatal("WebDAVDirectOnly should default to false")
+	}
+
+	settings := GetWebSettings()
+	settings.WebDAVDirectOnly = true
+	if err := SaveWebSettings(settings); err != nil {
+		t.Fatalf("SaveWebSettings: %v", err)
+	}
+	if !GetWebSettings().WebDAVDirectOnly {
+		t.Fatal("saved WebDAVDirectOnly not persisted")
+	}
+}

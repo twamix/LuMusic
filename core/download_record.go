@@ -19,13 +19,16 @@ const (
 
 // DownloadRecord keeps the user-visible download history in SQLite.
 type DownloadRecord struct {
-	ID        uint      `gorm:"primaryKey"`
-	Name      string    `gorm:"size:512;not null;index"`
-	Artist    string    `gorm:"size:512;not null;index"`
-	Source    string    `gorm:"size:64;not null"`
-	Status    string    `gorm:"size:32;not null;index"`
-	Error     string    `gorm:"size:1024"`
-	CreatedAt time.Time `gorm:"autoCreateTime;index"`
+	ID      uint   `gorm:"primaryKey"`
+	Name    string `gorm:"size:512;not null;index"`
+	Artist  string `gorm:"size:512;not null;index"`
+	Source  string `gorm:"size:64;not null"`
+	Status  string `gorm:"size:32;not null;index"`
+	Error   string `gorm:"size:1024"`
+	// RemoteOnly 标记「只上传到 WebDAV、没有本地文件」的下载记录，避免把云端
+	// 记录写进本地去重索引，否则切回本地下载模式时会被误判为已下载。
+	RemoteOnly bool      `gorm:"not null;default:false" json:"-"`
+	CreatedAt  time.Time `gorm:"autoCreateTime;index"`
 }
 
 // DownloadDedupEntry is intentionally separate from the visible history. Clearing
@@ -85,6 +88,24 @@ func SaveDownloadRecordWithRelPath(name, artist, source, status, errStr, relPath
 
 		return saveDownloadDedupEntry(tx, record.Name, record.Artist, relPath)
 	})
+}
+
+// SaveDownloadRecordWithoutDedup 只写展示用的下载历史，不更新去重索引。
+// WebDAV 直传成功后没有本地文件，不能让去重索引误判为「本地已下载」，
+// 否则切回本地下载模式会被静默跳过。
+func SaveDownloadRecordWithoutDedup(name, artist, source, status, errStr string) error {
+	if err := initDownloadRecordTable(); err != nil {
+		return err
+	}
+	record := DownloadRecord{
+		Name:       cleanDownloadRecordText(name),
+		Artist:     cleanDownloadRecordText(artist),
+		Source:     cleanDownloadRecordText(source),
+		Status:     cleanDownloadRecordText(status),
+		Error:      cleanDownloadRecordText(errStr),
+		RemoteOnly: true,
+	}
+	return configDB.Create(&record).Error
 }
 
 // SaveDownloadDedupEntry records a song as already available locally without
@@ -338,7 +359,7 @@ func LoadDownloadDedupSet() (DownloadDedupIndex, error) {
 	}
 	if len(entries) == 0 {
 		var records []DownloadRecord
-		if err := configDB.Select("name", "artist").Where("status = ?", DownloadStatusSuccess).Find(&records).Error; err != nil {
+		if err := configDB.Select("name", "artist").Where("status = ? AND remote_only = ?", DownloadStatusSuccess, false).Find(&records).Error; err != nil {
 			return nil, err
 		}
 		if len(records) > 0 {

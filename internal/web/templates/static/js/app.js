@@ -117,6 +117,7 @@ let webSettings = {
   defaultAudioQuality: DEFAULT_AUDIO_QUALITY,
   audioQualityDefaults: {},
   webdavEnabled: false,
+  webdavDirectOnly: false,
   webdavUrl: "",
   webdavUsername: "",
   webdavPassword: "",
@@ -171,6 +172,7 @@ function normalizeWebSettings(raw) {
     defaultAudioQuality: DEFAULT_AUDIO_QUALITY,
     audioQualityDefaults: {},
     webdavEnabled: false,
+    webdavDirectOnly: false,
     webdavUrl: "",
     webdavUsername: "",
     webdavPassword: "",
@@ -248,6 +250,9 @@ function normalizeWebSettings(raw) {
   }
   if (typeof raw.webdavEnabled === "boolean") {
     next.webdavEnabled = raw.webdavEnabled;
+  }
+  if (typeof raw.webdavDirectOnly === "boolean") {
+    next.webdavDirectOnly = raw.webdavDirectOnly;
   }
   if (typeof raw.webdavUrl === "string" && raw.webdavUrl.trim() !== "") {
     next.webdavUrl = raw.webdavUrl.trim();
@@ -798,7 +803,45 @@ function bindWebDAVSettingEvents() {
   toggle.addEventListener("change", () => {
     const fields = document.getElementById("webdav-settings-fields");
     if (fields) fields.style.display = toggle.checked ? "block" : "none";
+    syncDownloadTargetHint();
   });
+  const localToggle = document.getElementById("setting-webdav-direct-only");
+  if (localToggle && localToggle.dataset.bound !== "1") {
+    localToggle.dataset.bound = "1";
+    localToggle.addEventListener("change", syncDownloadTargetHint);
+  }
+  const webdavUrlInput = document.getElementById("setting-webdav-url");
+  if (webdavUrlInput && webdavUrlInput.dataset.bound !== "1") {
+    webdavUrlInput.dataset.bound = "1";
+    webdavUrlInput.addEventListener("input", syncDownloadTargetHint);
+  }
+}
+
+function syncDownloadTargetHint() {
+  const directToggle = document.getElementById("setting-webdav-direct-only");
+  const hint = document.getElementById("download-target-hint");
+  if (!hint) return;
+  // 「仅上传 WebDAV」开启后音频不落本地磁盘；WebDAV 未配置时开关不生效，
+  // 下载保持原有的「本地保存 + 同步上传」行为。
+  const directOnly = directToggle ? directToggle.checked : false;
+  const webdavToggle = document.getElementById("setting-webdav-enabled");
+  const webdavEnabled = webdavToggle ? webdavToggle.checked : false;
+  const webdavUrlInput = document.getElementById("setting-webdav-url");
+  const webdavUrl = webdavUrlInput ? webdavUrlInput.value.trim() : "";
+  const webdav = webdavEnabled && webdavUrl !== "";
+  if (directOnly && !webdav) {
+    hint.textContent = webdavEnabled
+      ? "[注意] WebDAV 服务器地址未填写，下载将回落到本地目录保存。"
+      : "[注意] 未启用 WebDAV，下载将回落到本地目录保存。";
+    return;
+  }
+  if (directOnly && webdav) {
+    hint.textContent = "当前配置：仅上传 WebDAV，不写入本地磁盘。";
+  } else if (webdav) {
+    hint.textContent = "当前配置：保存到本地目录，并同步上传 WebDAV。";
+  } else {
+    hint.textContent = "当前配置：仅保存到本地目录。";
+  }
 }
 
 function floatingLyricsEnabled() {
@@ -1424,6 +1467,12 @@ function applyWebSettings(settings) {
   if (webdavEnabledToggle) {
     webdavEnabledToggle.checked = webSettings.webdavEnabled;
   }
+  const webdavDirectOnlyToggle = document.getElementById(
+    "setting-webdav-direct-only",
+  );
+  if (webdavDirectOnlyToggle) {
+    webdavDirectOnlyToggle.checked = webSettings.webdavDirectOnly;
+  }
   const webdavUrlInput = document.getElementById("setting-webdav-url");
   if (webdavUrlInput) {
     webdavUrlInput.value = webSettings.webdavUrl;
@@ -1468,6 +1517,7 @@ function applyWebSettings(settings) {
   }
   bindWebDAVSettingEvents();
   syncWebDAVVisibility();
+  syncDownloadTargetHint();
 
   const dirInput = document.getElementById("setting-download-dir");
   if (dirInput) {
@@ -6209,7 +6259,17 @@ async function loadDownloadQueue(page = downloadQueuePage) {
         const statusClass = hasWarning ? "warning" : task.Status;
         const statusLabel = hasWarning ? "下载完成，有警告" : labels[task.Status] || "未知状态";
         const action = task.Status === "waiting" ? `<button type="button" class="btn-pill queue-secondary-action" onclick="downloadQueueAction(${task.ID},'cancel')">取消</button>` : ["failed","canceled"].includes(task.Status) ? `<button type="button" class="btn-pill queue-secondary-action" onclick="downloadQueueAction(${task.ID},'retry')">重试</button>` : "";
-        return `<article class="queue-task"><div class="queue-task-main"><strong>${escapeHtml(task.Name || "未知歌曲")}</strong><span>${escapeHtml(task.Artist || "未知歌手")} · ${escapeHtml(task.Source)}</span><small>${escapeHtml(task.Error || task.Warning || task.Path || task.Directory || "")}</small></div><div class="queue-task-action"><span class="queue-status queue-status-${escapeHtml(statusClass)}">${statusLabel}</span><div class="queue-task-buttons">${action}<button type="button" class="queue-delete-button" onclick="removeDownloadQueueTask(${task.ID})" title="删除任务" aria-label="删除任务：${escapeHtml(task.Name || "未知歌曲")}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button></div></div></article>`;
+        // 路径展示：本地与云端并存时两行分别展示（RemotePath 是云端，Path 是本地）。
+        const pathParts = [];
+        if (String(task.RemotePath || "").trim() !== "") pathParts.push(task.RemotePath);
+        if (String(task.Path || "").trim() !== "") pathParts.push(task.Path);
+        const detail = task.Error || task.Warning || pathParts.join(" | ") || (task.Status === "downloading"
+          ? (webSettings.webdavEnabled && webSettings.webdavDirectOnly && String(webSettings.webdavUrl || "").trim() !== ""
+            ? "WebDAV:" + (webSettings.webdavDir || "") + "/…"
+            : (task.Directory || "") + "/…")
+          : task.Directory || "");
+        const detailHTML = String(detail).split(" | ").map((part) => escapeHtml(part)).join("<br>");
+        return `<article class="queue-task"><div class="queue-task-main"><strong>${escapeHtml(task.Name || "未知歌曲")}</strong><span>${escapeHtml(task.Artist || "未知歌手")} · ${escapeHtml(task.Source)}</span><small>${detailHTML}</small></div><div class="queue-task-action"><span class="queue-status queue-status-${escapeHtml(statusClass)}">${statusLabel}</span><div class="queue-task-buttons">${action}<button type="button" class="queue-delete-button" onclick="removeDownloadQueueTask(${task.ID})" title="删除任务" aria-label="删除任务：${escapeHtml(task.Name || "未知歌曲")}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button></div></div></article>`;
       }).join("") || '<div class="download-records-empty">暂无任务。选择歌曲后点击“批量下载”即可加入队列。</div>';
     }
     const pagination = document.getElementById("download-queue-pagination");
@@ -6855,6 +6915,8 @@ async function saveCookies() {
       webdavPassword:
         document.getElementById("setting-webdav-password")?.value || "",
       webdavDir: document.getElementById("setting-webdav-dir")?.value || "",
+      webdavDirectOnly: !!document.getElementById("setting-webdav-direct-only")
+        ?.checked,
       disableFloatingLyrics: !document.getElementById(
         "setting-floating-lyrics",
       )?.checked,
